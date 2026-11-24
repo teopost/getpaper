@@ -63,17 +63,43 @@ import { replaceTemplateVariables } from '../templates';
 // ---------------------------------------------------------------------------
 
 /** onChange(share): the public link was created (share) or revoked (null) */
+const sharePanelCache = new Map();
+
 function SharePanel({ doc, onChange }) {
   const { instance, team } = useApp();
   const domains = team.organizationDomains || '';
-  const [share, setShare] = useState(undefined);
+  // the last answers for this document: a reopened panel shows them at once and refreshes them
+  const cached = sharePanelCache.get(doc.id);
+  const [fromCache] = useState(!!cached);
+  const [share, setShare] = useState(cached ? cached.share : undefined);
+  const [access, setAccess] = useState(cached ? cached.access : undefined);
   // who a new link is for: the organization when its domains are set, the safer choice
   const [audience, setAudience] = useState(domains ? 'organization' : 'public');
   const [busy, setBusy] = useState(false);
   const toast = useToast();
+  // the link and the people with access load together, so the panel appears at its final size
   useEffect(() => {
-    api('shares.info', { documentId: doc.id }).then(setShare).catch(() => setShare(null));
-  }, [doc.id]);
+    let live = true;
+    Promise.all([
+      api('shares.info', { documentId: doc.id }).catch(() => null),
+      doc.publishedAt
+        ? api('documents.memberships', { id: doc.id }).catch(() => ({ users: [], groups: [], viewers: [], canManage: false }))
+        : null,
+    ]).then(([s, a]) => {
+      sharePanelCache.set(doc.id, { share: s, access: a });
+      if (!live) return;
+      setShare(s);
+      setAccess(a);
+    });
+    return () => {
+      live = false;
+    };
+  }, [doc.id, doc.publishedAt]);
+  useEffect(() => {
+    if (share !== undefined) sharePanelCache.set(doc.id, { share, access });
+  }, [doc.id, share, access]);
+  // until the first answers arrive the popover stays invisible (see .share-panel.loading)
+  if (share === undefined || (doc.publishedAt && access === undefined)) return <div className="share-panel loading" />;
   const internalUrl = `${window.location.origin}${docUrl(doc)}`;
   const toggle = async (on) => {
     setBusy(true);
@@ -108,7 +134,7 @@ function SharePanel({ doc, onChange }) {
     <div className="share-panel">
       {doc.publishedAt && (
         <>
-          <DocumentAccess doc={doc} />
+          <DocumentAccess doc={doc} initialData={access} refresh={fromCache} />
           <div className="share-divider" />
         </>
       )}
@@ -955,9 +981,9 @@ export default function DocumentPage() {
   const isStarred = starredIds.has(doc.id);
   const toggleStar = () => toggleStarOf({ documentId: doc.id }, !isStarred);
 
-  // keeps the "Public" badge and the globe in the sidebar in step with the share panel
+  // keeps the "Public" / "Organization" badge and the icon in the sidebar in step with the share panel
   const onShareChange = (share) => {
-    setData((d) => ({ ...d, publicSince: share ? share.createdAt : null }));
+    setData((d) => ({ ...d, publicSince: share ? share.createdAt : null, shareAudience: share ? share.audience : null }));
     refreshTree(doc.collectionId);
   };
 
@@ -1228,13 +1254,26 @@ export default function DocumentPage() {
                 align="left"
                 width={380}
                 trigger={
-                  <span
-                    className="public-badge"
-                    title={t('Public: anyone with the link can read it (since {date})', { date: formatDate(data.publicSince) })}
-                  >
-                    <Globe size={13} />
-                    {t('Public')}
-                  </span>
+                  data.shareAudience === 'organization' ? (
+                    <span
+                      className="public-badge"
+                      title={t('Shared with the people of {domains} (since {date})', {
+                        domains: team.organizationDomains || '-',
+                        date: formatDate(data.publicSince),
+                      })}
+                    >
+                      <Building2 size={13} />
+                      {t('Organization')}
+                    </span>
+                  ) : (
+                    <span
+                      className="public-badge"
+                      title={t('Public: anyone with the link can read it (since {date})', { date: formatDate(data.publicSince) })}
+                    >
+                      <Globe size={13} />
+                      {t('Public')}
+                    </span>
+                  )
                 }
               >
                 <SharePanel doc={doc} onChange={onShareChange} />

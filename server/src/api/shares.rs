@@ -146,16 +146,21 @@ pub async fn sharing_enabled(st: &AppState, team_id: Uuid, collection_id: Option
 }
 
 /// When the working public link of the document was created, None without one
-pub async fn public_since(st: &AppState, d: &crate::models::DocRow) -> ApiResult<Option<chrono::DateTime<chrono::Utc>>> {
+/// When the document's working link was created and who it is for ("public" or "organization"), None without one
+pub async fn public_since(
+    st: &AppState,
+    d: &crate::models::DocRow,
+) -> ApiResult<Option<(chrono::DateTime<chrono::Utc>, String)>> {
     if d.published_at.is_none() || d.deleted_at.is_some() || !sharing_enabled(st, d.team_id, d.collection_id).await? {
         return Ok(None);
     }
-    let (at,): (Option<chrono::DateTime<chrono::Utc>>,) =
-        sqlx::query_as("SELECT min(created_at) FROM shares WHERE document_id = $1 AND revoked_at IS NULL")
-            .bind(d.id)
-            .fetch_one(&st.db)
-            .await?;
-    Ok(at)
+    let row: Option<(chrono::DateTime<chrono::Utc>, String)> = sqlx::query_as(
+        "SELECT created_at, audience FROM shares WHERE document_id = $1 AND revoked_at IS NULL ORDER BY created_at LIMIT 1",
+    )
+    .bind(d.id)
+    .fetch_optional(&st.db)
+    .await?;
+    Ok(row)
 }
 
 pub async fn info(State(st): State<AppState>, auth: Auth, Json(b): Json<DocReq>) -> ApiResult<Json<Value>> {

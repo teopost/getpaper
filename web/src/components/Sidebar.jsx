@@ -15,6 +15,7 @@ import {
   Trash2,
   UserPlus,
   Check,
+  Building2,
   Globe,
 } from 'lucide-react';
 import { api, collectionUrl, docUrl, formatDate } from '../api';
@@ -284,7 +285,7 @@ function starItem(target, starredIds, toggleStar) {
 }
 
 function DocNode({ node, collection, parentId, index, depth, expanded, toggleExpanded, onMove }) {
-  const { activeDoc, createDoc, starredIds, toggleStar } = useApp();
+  const { activeDoc, createDoc, starredIds, toggleStar, team } = useApp();
   const location = useLocation();
   const isActive = location.pathname.endsWith(`-${node.urlId}`);
   const hasChildren = node.children.length > 0;
@@ -340,9 +341,16 @@ function DocNode({ node, collection, parentId, index, depth, expanded, toggleExp
           {node.sharedAt && (
             <span
               className="sidebar-public"
-              title={t('Public: anyone with the link can read it (since {date})', { date: formatDate(node.sharedAt) })}
+              title={
+                node.shareAudience === 'organization'
+                  ? t('Shared with the people of {domains} (since {date})', {
+                      domains: team.organizationDomains || '-',
+                      date: formatDate(node.sharedAt),
+                    })
+                  : t('Public: anyone with the link can read it (since {date})', { date: formatDate(node.sharedAt) })
+              }
             >
-              <Globe size={14} />
+              {node.shareAudience === 'organization' ? <Building2 size={14} /> : <Globe size={14} />}
             </span>
           )}
           <span className="sidebar-actions">

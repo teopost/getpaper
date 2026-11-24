@@ -20,10 +20,12 @@ function PermissionSelect({ value, onChange, disabled }) {
  * People and groups a document is shared with, beyond its collection, as in Outline. The access
  * also applies to nested documents; access given on a parent is shown and changed there.
  */
-export default function DocumentAccess({ doc }) {
+export default function DocumentAccess({ doc, initialData = null, refresh = false }) {
   const { auth } = useApp();
   const toast = useToast();
-  const [data, setData] = useState(null);
+  // initialData: already loaded by the share panel, so the panel opens at its final size; refresh when it
+  // came from the panel's cache
+  const [data, setData] = useState(initialData);
   const [groups, setGroups] = useState([]);
   const [group, setGroup] = useState('');
   const [adding, setAdding] = useState(false);
@@ -34,7 +36,7 @@ export default function DocumentAccess({ doc }) {
       .then(setData)
       .catch(() => setData({ users: [], groups: [], viewers: [], canManage: false }));
   useEffect(() => {
-    load();
+    if (!initialData || refresh) load();
     api('groups.list').then(setGroups).catch(() => setGroups([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc.id]);

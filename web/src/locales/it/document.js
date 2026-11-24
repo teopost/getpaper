@@ -143,6 +143,7 @@ export default {
   'Add content to your document, then use headings or dividers to separate it into slides.':
     'Aggiungi contenuti al documento, poi usa titoli o separatori per dividerlo in slide.',
   Public: 'Pubblico',
+  Organization: 'Organizzazione',
   // public link options
   'Include nested documents': 'Includi i documenti annidati',
   'The documents inside this one can be read through the link too.':

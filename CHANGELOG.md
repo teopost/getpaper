@@ -8,6 +8,20 @@ Docker images are published as `ghcr.io/teopost/getpaper:<version>`.
 
 ## [Unreleased]
 
+### Changed
+
+- Documents shared with the people of the organization have their own icon in the sidebar (a building) and an
+  "Organization" badge in the document header; the globe and the "Public" badge are kept for public links.
+
+### Fixed
+
+- The collections in the sidebar sometimes didn't appear when the app was opened, until a reload: when a request
+  gets no answer at all ("Failed to fetch", for example a connection a proxy had already closed), reads are now
+  repeated, and the sidebar loads again when the window gets the focus or the connection comes back.
+- The header of a document shared with the organization no longer says it is public.
+- The Share panel of an already shared document no longer opens small and then grows: it appears once the link
+  and the people with access have loaded, and at once when reopened.
+
 ## [0.4.0] - 2026-11-18
 
 ### Added

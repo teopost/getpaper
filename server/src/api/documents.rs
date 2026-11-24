@@ -376,7 +376,8 @@ pub async fn info(State(st): State<AppState>, auth: Option<Auth>, Json(b): Json<
     ok(json!({
         "document": d,
         "access": a.as_str(),
-        "publicSince": public_since,
+        "publicSince": public_since.as_ref().map(|(at, _)| at),
+        "shareAudience": public_since.map(|(_, audience)| audience),
         "collection": collection,
         "path": path,
         "children": children,

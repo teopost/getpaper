@@ -53,21 +53,35 @@ async function handle(res, method = '', url = '') {
   return json;
 }
 
-// reads are safe to repeat when an answer arrives damaged
-const isRead = (method) => /\.(list|info|config)$/.test(method) || method === 'documents.search';
+// reads are safe to repeat when an answer arrives damaged or the request doesn't get through
+const isRead = (method) => /\.(list|info|config|documents|drafts|templates|memberships)$/.test(method) || method === 'documents.search';
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Call an RPC style endpoint, e.g. api('documents.info', { id }) */
 export async function api(method, body = {}, attempt = 1) {
   const url = `/api/${method}`;
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    credentials: 'same-origin',
-    body: JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    // "Failed to fetch": no answer at all, e.g. a connection the proxy had already closed. Browsers repeat
+    // such requests by themselves only for GET, so reads are repeated here (twice at most).
+    if (attempt < 3 && isRead(method)) {
+      await wait(attempt * 400);
+      return api(method, body, attempt + 1);
+    }
+    reportError('network', { message: `${method}: ${e.message} (attempt ${attempt})` });
+    throw e;
+  }
   try {
     const json = await handle(res, method, url);
-    if (attempt > 1) reportError('retry-ok', { message: `${method}: second attempt succeeded` });
+    if (attempt > 1) reportError('retry-ok', { message: `${method}: attempt ${attempt} succeeded` });
     return json.data;
   } catch (e) {
     if (e.code === 'bad_response' && attempt === 1 && isRead(method)) return api(method, body, 2);

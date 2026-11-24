@@ -2759,3 +2759,8 @@ body.resizing-sidebar {
   display: block;
   margin-top: 2px;
 }
+
+/* the share panel is shown once its data has loaded, so it does not grow after opening */
+.popover:has(> .share-panel.loading) {
+  visibility: hidden;
+}

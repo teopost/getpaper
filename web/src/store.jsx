@@ -73,10 +73,23 @@ export function AppProvider({ initialAuth, onOpenWorkspace, children }) {
     setTemplates(await api('documents.templates'));
   }, []);
 
+  // the sidebar data; when it can't be loaded (network), again when the window gets the focus or the
+  // connection comes back, so the collections don't stay missing until a reload
   useEffect(() => {
-    refreshAllTrees();
-    refreshStarred();
-    refreshTemplates();
+    let failed = false;
+    const load = () =>
+      Promise.all([refreshAllTrees(), refreshStarred(), refreshTemplates()]).then(
+        () => (failed = false),
+        () => (failed = true)
+      );
+    load();
+    const again = () => failed && load();
+    window.addEventListener('focus', again);
+    window.addEventListener('online', again);
+    return () => {
+      window.removeEventListener('focus', again);
+      window.removeEventListener('online', again);
+    };
   }, [refreshAllTrees, refreshStarred, refreshTemplates]);
 
   // switch without reloading the page: the provider is keyed by workspace, so its state starts fresh

@@ -260,6 +260,8 @@ struct NodeRow {
     parent_document_id: Option<Uuid>,
     /// when the active public link was created, None without one
     shared_at: Option<DateTime<Utc>>,
+    /// who that link is for: "public" or "organization"
+    share_audience: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -269,8 +271,10 @@ pub struct Node {
     url_id: String,
     title: String,
     emoji: Option<String>,
-    /// readable on the internet through a public link (/s/…) that currently works
+    /// readable through a link (/s/…) that currently works
     shared_at: Option<DateTime<Utc>>,
+    /// who that link is for: "public" (anyone) or "organization" (its signed-in people)
+    share_audience: Option<String>,
     children: Vec<Node>,
 }
 
@@ -288,6 +292,7 @@ fn build(parent: Option<Uuid>, by_parent: &HashMap<Option<Uuid>, Vec<NodeRow>>, 
                     title: r.title.clone(),
                     emoji: r.emoji.clone(),
                     shared_at: r.shared_at,
+                    share_audience: r.share_audience.clone(),
                     children: build(Some(r.id), by_parent, depth + 1),
                 })
                 .collect()
@@ -301,7 +306,8 @@ pub async fn documents(State(st): State<AppState>, auth: Auth, Json(b): Json<IdR
     let sharing = crate::api::shares::sharing_enabled(&st, c.team_id, Some(c.id)).await?;
     let rows: Vec<NodeRow> = sqlx::query_as(
         "SELECT d.id, d.url_id, d.title, d.emoji, d.parent_document_id, \
-         CASE WHEN $2 THEN (SELECT min(s.created_at) FROM shares s WHERE s.document_id = d.id AND s.revoked_at IS NULL) END AS shared_at \
+         CASE WHEN $2 THEN (SELECT min(s.created_at) FROM shares s WHERE s.document_id = d.id AND s.revoked_at IS NULL) END AS shared_at, \
+         CASE WHEN $2 THEN (SELECT s.audience FROM shares s WHERE s.document_id = d.id AND s.revoked_at IS NULL ORDER BY s.created_at LIMIT 1) END AS share_audience \
          FROM documents d WHERE d.collection_id = $1 \
          AND d.published_at IS NOT NULL AND d.deleted_at IS NULL AND d.archived_at IS NULL AND d.template = false \
          ORDER BY d.position, d.title",
