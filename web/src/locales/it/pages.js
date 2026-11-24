@@ -148,4 +148,11 @@ export default {
   'Sign in to {product}': 'Accedi a {product}',
   'Use the button to finish signing in.': 'Usa il pulsante per completare l’accesso.',
   'Sign in': 'Accedi',
+  // public link of a collection (pages/SharedDoc.jsx)
+  'This collection has no published documents yet.': 'Questa collezione non ha ancora documenti pubblicati.',
+  // search in a public link (pages/SharedDoc.jsx)
+  'Search in these documents': 'Cerca in questi documenti',
+  Clear: 'Cancella',
+  'The search failed, try again.': 'La ricerca non è riuscita, riprova.',
+  'No documents found for “{query}”': 'Nessun documento trovato per “{query}”',
 };

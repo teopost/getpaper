@@ -199,6 +199,8 @@ pub fn router() -> Router<AppState> {
         .route("/shares.create", post(shares::create))
         .route("/shares.update", post(shares::update))
         .route("/shares.revoke", post(shares::revoke))
+        // searching the documents of a public link (no sign-in for public links)
+        .route("/shares.search", post(documents::search_shared))
         // comments
         .route("/comments.list", post(comments::list))
         .route("/comments.create", post(comments::create))

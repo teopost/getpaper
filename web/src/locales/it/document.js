@@ -162,4 +162,10 @@ export default {
   'Pinned to collection': 'Fissato nella collezione',
   'Unpinned from collection': 'Tolto dalla collezione',
   'Referenced by': 'Citato da',
+  // share panel: the document is readable through the link of its collection
+  'Shared with the collection': 'Condiviso con la collezione',
+  'The link of the collection {name} opens this document for the people of the organization':
+    'Il link della collezione {name} apre questo documento alle persone dell\'organizzazione',
+  'Anyone with the link of the collection {name} can view this document':
+    'Chiunque abbia il link della collezione {name} può vedere questo documento',
 };

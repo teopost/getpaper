@@ -8,6 +8,19 @@ Docker images are published as `ghcr.io/teopost/getpaper:<version>`.
 
 ## [Unreleased]
 
+### Added
+
+- A whole collection can be shared with one link (**Share** on the collection page, for people who can edit it):
+  the link opens a page with the name and the description of the collection and every published document in it,
+  with the tree on the side; documents published later are added on their own, drafts, archived documents and
+  templates are left out. Same options as the links of documents (for the organization, search engine indexing
+  with a sitemap, last modified), listed in **Settings → Shared Links**. The Share panel of a document says when the
+  link of its collection already opens it, and its header shows it as public.
+- A shared collection shows the globe (or the building, for the organization) next to its name in the sidebar and a
+  "Public" / "Organization" badge on its page.
+- Pages opened with a link to a collection, or to a document with its nested documents, have a search box above the
+  tree: it searches only the documents of the link, with the matching text highlighted.
+
 ### Changed
 
 - Documents shared with the people of the organization have their own icon in the sidebar (a building) and an

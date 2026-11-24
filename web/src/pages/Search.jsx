@@ -13,7 +13,7 @@ function escapeHtml(s) {
 }
 
 /** Turn a ts_headline snippet (markdown with ⟪ ⟫ markers) into safe HTML. */
-function contextToHtml(ctx) {
+export function contextToHtml(ctx) {
   const cleaned = ctx
     // HTML (tables with resized columns are stored as HTML), also a tag cut by the snippet
     .replace(/<[^<>]*>/g, ' ')

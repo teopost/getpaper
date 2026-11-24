@@ -293,6 +293,24 @@ looks like `<URL>/s/<token>`, with a random 24-character token (about 143 bits),
 - The link is revoked from the same panel or from **Settings → Shared Links**.
 - Sharing can be disabled for the whole workspace or for a single collection.
 
+### Links to a collection
+
+A whole collection can be shared with one link from **Share** on the collection page (people who can edit the
+collection). The link opens a page with the name and the description of the collection and its documents, with
+the tree on the side; each document opens at `<URL>/s/<token>/doc/<id>`, and links between them stay inside the
+link.
+
+- It includes every published document of the collection, including the ones published later; drafts, archived
+  documents and templates are left out.
+- Same options as the links of documents (who can open it, search engine indexing with a sitemap, last modified);
+  it is listed and revoked in the same places.
+- The Share panel of a document says when the link of its collection opens it, and the document header shows it as
+  public. A document can also have a link of its own: the two work independently.
+- A shared collection has the globe (the building for the organization) next to its name in the sidebar and a
+  badge on its page.
+- Readers can search the documents of the link from the box above the tree; the search never looks outside the link.
+  The same box appears for links to a document that include its nested documents.
+
 ### Links for the organization
 
 A link can also be opened only by the people of your organization, without making them members of the workspace

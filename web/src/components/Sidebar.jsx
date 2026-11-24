@@ -408,7 +408,7 @@ function DocNode({ node, collection, parentId, index, depth, expanded, toggleExp
 }
 
 function CollectionNode({ collection, index, expanded, toggleExpanded, openState, setOpen, onMove, onMoveCollection }) {
-  const { trees, activeDoc, createDoc, refreshCollections, refreshAllTrees, isAdmin, user, starredIds, toggleStar } = useApp();
+  const { trees, activeDoc, createDoc, refreshCollections, refreshAllTrees, isAdmin, user, starredIds, toggleStar, team } = useApp();
   const location = useLocation();
   const navigate = useNavigate();
   const toast = useToast();
@@ -479,6 +479,7 @@ function CollectionNode({ collection, index, expanded, toggleExpanded, openState
             <CollectionIcon collection={collection} size={16} />
           </span>
           <TruncatedLabel text={collection.name} />
+          {collection.sharedAt && <CollectionLinkIcon collection={collection} team={team} />}
           <span className="sidebar-actions">
             {canWrite && (
               <span
@@ -896,3 +897,18 @@ export default function Sidebar() {
   );
 }
 
+/** The whole collection can be read through its link: globe for everyone, building for the organization */
+export function CollectionLinkIcon({ collection, team, size = 14 }) {
+  const organization = collection.shareAudience === 'organization';
+  const title = organization
+    ? t('The whole collection is shared with the people of {domains} (since {date})', {
+        domains: team?.organizationDomains || '-',
+        date: formatDate(collection.sharedAt),
+      })
+    : t('Public: anyone with the link can read the whole collection (since {date})', { date: formatDate(collection.sharedAt) });
+  return (
+    <span className="sidebar-public" title={title}>
+      {organization ? <Building2 size={size} /> : <Globe size={size} />}
+    </span>
+  );
+}

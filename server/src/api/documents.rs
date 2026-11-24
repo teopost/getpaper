@@ -300,14 +300,19 @@ pub async fn info(State(st): State<AppState>, auth: Option<Auth>, Json(b): Json<
         let gone = || ApiError::not_found("This link is no longer valid");
         let share = crate::api::shares::public_share(&st, share_id).await?.ok_or_else(gone)?;
         let member = crate::api::shares::check_audience(&st, auth.as_ref(), &share).await?;
-        let root = &share.document;
-        let tree = if share.include_children { crate::api::shares::shared_descendants(&st, root.id).await? } else { vec![] };
-        // a nested document, when the link includes them
+        // the documents of the link besides its root: the nested ones when the link includes them, or
+        // all those of the collection for a link to a collection
+        let tree = match (&share.document, &share.collection) {
+            (Some(root), _) if share.include_children => crate::api::shares::shared_descendants(&st, root.id).await?,
+            (None, Some(c)) => crate::api::shares::collection_documents(&st, c.id).await?,
+            _ => vec![],
+        };
+        // the root, or a document of the tree; None: the home page of a link to a collection
         let d = match b.id.as_deref().filter(|id| !id.is_empty()) {
-            None => root.clone(),
+            None => share.document.clone(),
             Some(id) => {
                 let node = tree.iter().find(|n| n.url_id == id || n.id.to_string() == id).ok_or_else(gone)?;
-                find_doc(&st.db, Uuid::nil(), &node.id.to_string()).await?
+                Some(find_doc(&st.db, Uuid::nil(), &node.id.to_string()).await?)
             }
         };
         // opens by members of the workspace (the author checking the link) are not counted
@@ -317,7 +322,7 @@ pub async fn info(State(st): State<AppState>, auth: Option<Auth>, Json(b): Json<
                 .execute(&st.db)
                 .await?;
             // links for the organization: who read it is known (Share → the link)
-            if let (Some(a), "organization") = (&auth, share.audience.as_str()) {
+            if let (Some(a), "organization", Some(d)) = (&auth, share.audience.as_str(), &d) {
                 sqlx::query(
                     "INSERT INTO views (user_id, document_id, count, last_viewed_at) VALUES ($1, $2, 1, now()) \
                      ON CONFLICT (user_id, document_id) DO UPDATE SET count = views.count + 1, last_viewed_at = now()",
@@ -328,14 +333,28 @@ pub async fn info(State(st): State<AppState>, auth: Option<Auth>, Json(b): Json<
                 .await?;
             }
         }
-        let mut document = serde_json::to_value(&d).unwrap_or_default();
-        if !share.show_last_updated {
-            for k in ["updatedAt", "updatedBy", "updatedByName", "updatedByColor"] {
-                document.as_object_mut().map(|o| o.remove(k));
+        let document = d.map(|d| {
+            let mut document = serde_json::to_value(&d).unwrap_or_default();
+            if !share.show_last_updated {
+                for k in ["updatedAt", "updatedBy", "updatedByName", "updatedByColor"] {
+                    document.as_object_mut().map(|o| o.remove(k));
+                }
             }
+            document
+        });
+        let node = |id: Uuid, url_id: &str, parent: Option<Uuid>, title: &str, emoji: &Option<String>| {
+            json!({ "id": id, "urlId": url_id, "parentDocumentId": parent, "title": title, "emoji": emoji })
+        };
+        let mut nodes: Vec<Value> = vec![];
+        if let Some(root) = &share.document {
+            nodes.push(node(root.id, &root.url_id, None, &root.title, &root.emoji));
         }
-        let mut nodes = vec![json!({ "id": root.id, "urlId": root.url_id, "parentDocumentId": null, "title": root.title, "emoji": root.emoji })];
-        nodes.extend(tree.iter().map(|n| json!({ "id": n.id, "urlId": n.url_id, "parentDocumentId": n.parent_document_id, "title": n.title, "emoji": n.emoji })));
+        nodes.extend(tree.iter().map(|n| node(n.id, &n.url_id, n.parent_document_id, &n.title, &n.emoji)));
+        let listed = share.include_children || share.collection.is_some();
+        // a link to a collection: only what its home page shows
+        let collection = share.collection.as_ref().map(|c| {
+            json!({ "id": c.id, "name": c.name, "description": c.description, "color": c.color, "icon": c.icon })
+        });
         return ok(json!({
             "document": document,
             "access": "read",
@@ -346,13 +365,14 @@ pub async fn info(State(st): State<AppState>, auth: Option<Auth>, Json(b): Json<
                 "allowIndexing": share.allow_indexing,
                 "showLastUpdated": share.show_last_updated,
                 "audience": share.audience,
-                "rootId": root.id,
+                "rootId": share.document.as_ref().map(|r| r.id),
+                "collectionId": share.collection.as_ref().map(|c| c.id),
             },
             "team": { "name": share.team_name },
-            "tree": if share.include_children { json!(nodes) } else { json!([]) },
+            "tree": if listed { json!(nodes) } else { json!([]) },
             "path": [],
             "children": [],
-            "collection": null,
+            "collection": collection,
         }));
     }
 
@@ -1013,6 +1033,54 @@ pub async fn search(State(st): State<AppState>, auth: Auth, Json(b): Json<Search
         .map(|r| {
             json!({ "context": r.context, "ranking": r.ranking, "document": r.document, "collectionName": r.collection_name })
         })
+        .collect();
+    ok(out)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharedSearchReq {
+    share_id: String,
+    query: String,
+}
+
+#[derive(FromRow)]
+struct SharedHit {
+    id: Uuid,
+    url_id: String,
+    title: String,
+    emoji: Option<String>,
+    context: String,
+}
+
+/// shares.search - searches the documents a public link opens, for its readers: only titles and
+/// snippets of those documents, never of the rest of the workspace
+pub async fn search_shared(State(st): State<AppState>, auth: Option<Auth>, Json(b): Json<SharedSearchReq>) -> ApiResult<Json<Value>> {
+    let share = crate::api::shares::public_share(&st, &b.share_id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("This link is no longer valid"))?;
+    crate::api::shares::check_audience(&st, auth.as_ref(), &share).await?;
+    let q = b.query.trim();
+    if q.is_empty() {
+        return ok(Vec::<Value>::new());
+    }
+    let ids = crate::api::shares::link_documents(&st, &share).await?;
+    let rows: Vec<SharedHit> = sqlx::query_as(
+        "SELECT d.id, d.url_id, d.title, d.emoji, \
+           ts_headline('simple', d.text, q, 'StartSel=⟪, StopSel=⟫, MaxFragments=2, MinWords=8, MaxWords=24, FragmentDelimiter=\" … \"') AS context \
+         FROM documents d CROSS JOIN websearch_to_tsquery('simple', $2) AS q \
+         WHERE d.id = ANY($1) AND (d.search_vector @@ q OR d.title ILIKE $3 OR d.text ILIKE $3) \
+         ORDER BY (ts_rank(d.search_vector, q) + CASE WHEN d.title ILIKE $3 THEN 1.0 ELSE 0.0 END) DESC, d.updated_at DESC \
+         LIMIT 25",
+    )
+    .bind(&ids)
+    .bind(q)
+    .bind(format!("%{}%", escape_like(q)))
+    .fetch_all(&st.db)
+    .await?;
+    let out: Vec<Value> = rows
+        .into_iter()
+        .map(|r| json!({ "id": r.id, "urlId": r.url_id, "title": r.title, "emoji": r.emoji, "context": r.context }))
         .collect();
     ok(out)
 }

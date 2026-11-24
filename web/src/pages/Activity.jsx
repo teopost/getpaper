@@ -68,7 +68,7 @@ const EVENTS = {
   'documents.restore': 'Restored a document',
   'documents.delete': 'Deleted a document',
   'documents.export': 'Downloaded a document',
-  'shares.create': 'Shared a document publicly',
+  'shares.create': 'Created a link to share',
   'shares.revoke': 'Revoked a public link',
   'api_keys.create': 'Created an API key',
   'api_keys.delete': 'Deleted an API key',

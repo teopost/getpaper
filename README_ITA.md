@@ -273,6 +273,24 @@ link ha la forma `<URL>/s/<token>`, con un token casuale di 24 caratteri (circa 
 - Il link si revoca dallo stesso pannello o da **Impostazioni → Shared Links**.
 - La condivisione si può disattivare per l'intero workspace o per una singola collezione.
 
+### Link a una collezione
+
+Un'intera collezione si può condividere con un solo link da **Share** nella pagina della collezione (chi può
+modificare la collezione). Il link apre una pagina con il nome e la descrizione della collezione e i suoi documenti,
+con l'albero di lato; ogni documento si apre in `<URL>/s/<token>/doc/<id>`, e i link tra loro restano dentro il link.
+
+- Comprende tutti i documenti pubblicati della collezione, anche quelli pubblicati in seguito; bozze, documenti
+  archiviati e modelli restano fuori.
+- Stesse opzioni dei link ai documenti (chi può aprirlo, indicizzazione nei motori di ricerca con sitemap, ultima
+  modifica); si trova e si revoca negli stessi punti.
+- Il pannello Share di un documento indica quando il link della sua collezione lo apre, e l'intestazione del
+  documento lo mostra come pubblico. Un documento può avere anche un link proprio: i due funzionano in modo
+  indipendente.
+- Una collezione condivisa ha il mappamondo (l'edificio per l'organizzazione) accanto al nome nella sidebar e un badge
+  nella sua pagina.
+- Chi legge può cercare nei documenti del link dalla casella sopra l'albero; la ricerca non guarda mai fuori dal link.
+  La stessa casella compare nei link a un documento che includono i documenti annidati.
+
 ### Link per l'organizzazione
 
 Un link si può far aprire solo alle persone della propria organizzazione, senza renderle membri del workspace

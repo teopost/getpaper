@@ -9,20 +9,27 @@ use crate::{
     audit::{self, Target},
     auth::Auth,
     error::{ok, ApiError, ApiResult},
-    models::Access,
-    perm::load_doc,
+    models::{Access, Collection},
+    perm::{load_collection, load_doc},
     util::random_string,
     AppState,
 };
 
+/// A link: to a document (with its nested documents when the link includes them) or to a whole
+/// collection (every published document in it)
 #[derive(Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 struct ShareRow {
     id: Uuid,
     url_id: String,
-    document_id: Uuid,
-    document_title: String,
-    document_url_id: String,
+    /// the document of the link, None for a link to a collection
+    document_id: Option<Uuid>,
+    document_title: Option<String>,
+    document_url_id: Option<String>,
+    /// the collection of the link, None for a link to a document
+    collection_id: Option<Uuid>,
+    collection_name: Option<String>,
+    collection_url_id: Option<String>,
     created_by: Uuid,
     created_by_name: String,
     views: i32,
@@ -39,9 +46,11 @@ struct ShareRow {
 }
 
 const SHARE_SELECT: &str = "SELECT s.id, s.url_id, s.document_id, d.title AS document_title, d.url_id AS document_url_id, \
+    s.collection_id, c.name AS collection_name, c.url_id AS collection_url_id, \
     s.created_by, u.name AS created_by_name, s.views, s.last_accessed_at, s.created_at, \
     s.include_children AS include_child_documents, s.allow_indexing, s.show_last_updated, s.audience \
-    FROM shares s JOIN documents d ON d.id = s.document_id JOIN users u ON u.id = s.created_by";
+    FROM shares s LEFT JOIN documents d ON d.id = s.document_id LEFT JOIN collections c ON c.id = s.collection_id \
+    JOIN users u ON u.id = s.created_by";
 
 fn with_url(st: &AppState, s: ShareRow) -> Value {
     let url = format!("{}/s/{}", st.cfg.url.trim_end_matches('/'), s.url_id);
@@ -53,10 +62,10 @@ fn with_url(st: &AppState, s: ShareRow) -> Value {
 /// A link with the people outside the workspace who read it, for links for the organization
 async fn share_json(st: &AppState, s: ShareRow) -> ApiResult<Value> {
     let organization = s.audience == "organization";
-    let (doc, created) = (s.document_id, s.created_at);
+    let (doc, collection, created) = (s.document_id, s.collection_id, s.created_at);
     let mut v = with_url(st, s);
     if organization {
-        v["readers"] = json!(organization_readers(st, doc, created).await?);
+        v["readers"] = json!(organization_readers(st, doc, collection, created).await?);
     }
     Ok(v)
 }
@@ -71,18 +80,24 @@ struct LinkReader {
     last_viewed_at: DateTime<Utc>,
 }
 
-/// Who opened the document through a link for the organization and is not a member of its workspace
-/// (most recent first). Members of the workspace are listed in Share → Read by.
-async fn organization_readers(st: &AppState, doc: Uuid, since: DateTime<Utc>) -> ApiResult<Vec<LinkReader>> {
+/// Who opened the document (or a document of the collection) through a link for the organization and is
+/// not a member of its workspace (most recent first). Members of the workspace are listed in Share → Read by.
+async fn organization_readers(
+    st: &AppState,
+    doc: Option<Uuid>,
+    collection: Option<Uuid>,
+    since: DateTime<Utc>,
+) -> ApiResult<Vec<LinkReader>> {
     Ok(sqlx::query_as(
-        "SELECT u.id, u.name, u.color, v.last_viewed_at FROM views v JOIN users u ON u.id = v.user_id \
+        "SELECT u.id, u.name, u.color, max(v.last_viewed_at) AS last_viewed_at FROM views v JOIN users u ON u.id = v.user_id \
          JOIN documents d ON d.id = v.document_id \
-         WHERE v.document_id = $1 AND v.last_viewed_at >= $2 \
+         WHERE (v.document_id = $1 OR d.collection_id = $3) AND v.last_viewed_at >= $2 \
            AND NOT EXISTS (SELECT 1 FROM team_memberships tm WHERE tm.team_id = d.team_id AND tm.user_id = u.id) \
-         ORDER BY v.last_viewed_at DESC LIMIT 100",
+         GROUP BY u.id, u.name, u.color ORDER BY 4 DESC LIMIT 100",
     )
     .bind(doc)
     .bind(since)
+    .bind(collection)
     .fetch_all(&st.db)
     .await?)
 }
@@ -104,8 +119,9 @@ async fn require_organization_domains(st: &AppState, team_id: Uuid) -> ApiResult
 }
 
 pub async fn list(State(st): State<AppState>, auth: Auth) -> ApiResult<Json<Value>> {
+    // LEFT JOINs: the side that is not the target of the link is NULL, so its deleted_at too
     let rows: Vec<ShareRow> = sqlx::query_as(&format!(
-        "{SHARE_SELECT} WHERE s.team_id = $1 AND s.revoked_at IS NULL AND d.deleted_at IS NULL \
+        "{SHARE_SELECT} WHERE s.team_id = $1 AND s.revoked_at IS NULL AND d.deleted_at IS NULL AND c.deleted_at IS NULL \
          AND ($2 OR s.created_by = $3) ORDER BY s.created_at DESC"
     ))
     .bind(auth.team()?)
@@ -117,13 +133,64 @@ pub async fn list(State(st): State<AppState>, auth: Auth) -> ApiResult<Json<Valu
     ok(out)
 }
 
+/// shares.info and shares.create: the link of a document (`documentId`) or of a collection (`collectionId`)
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocReq {
-    document_id: String,
+    #[serde(default)]
+    document_id: Option<String>,
+    #[serde(default)]
+    collection_id: Option<String>,
     /// shares.create: "public" (default) or "organization"
     #[serde(default)]
     audience: Option<String>,
+}
+
+/// What a request is about: a document or a collection
+enum Subject {
+    Document(Box<crate::models::DocRow>),
+    Collection(Box<Collection>),
+}
+
+impl Subject {
+    fn team_id(&self) -> Uuid {
+        match self {
+            Subject::Document(d) => d.team_id,
+            Subject::Collection(c) => c.team_id,
+        }
+    }
+    fn target(&self) -> Option<Target> {
+        match self {
+            Subject::Document(d) => Target::document(d.id, &d.title),
+            Subject::Collection(c) => Target::collection(c.id, &c.name),
+        }
+    }
+    /// the working (oldest, not revoked) link of the subject
+    async fn link(&self, st: &AppState) -> ApiResult<Option<ShareRow>> {
+        let (column, id) = match self {
+            Subject::Document(d) => ("document_id", d.id),
+            Subject::Collection(c) => ("collection_id", c.id),
+        };
+        Ok(sqlx::query_as(&format!(
+            "{SHARE_SELECT} WHERE s.{column} = $1 AND s.revoked_at IS NULL ORDER BY s.created_at LIMIT 1"
+        ))
+        .bind(id)
+        .fetch_optional(&st.db)
+        .await?)
+    }
+}
+
+/// The document or collection of a request. Reading a link needs read access; creating the link of a
+/// collection needs write access to it (the same people who can turn sharing on and off for it).
+async fn subject(st: &AppState, auth: &Auth, b: &DocReq, create: bool) -> ApiResult<Subject> {
+    match (b.document_id.as_deref(), b.collection_id.as_deref()) {
+        (Some(id), None) => Ok(Subject::Document(Box::new(load_doc(&st.db, auth, id, Access::Read).await?.0))),
+        (None, Some(id)) => {
+            let need = if create { Access::Write } else { Access::Read };
+            Ok(Subject::Collection(Box::new(load_collection(&st.db, auth, id, need).await?.0)))
+        }
+        _ => Err(ApiError::bad_request("documentId or collectionId is required")),
+    }
 }
 
 /// Whether public links of documents in this workspace and collection work: sharing must be
@@ -145,8 +212,50 @@ pub async fn sharing_enabled(st: &AppState, team_id: Uuid, collection_id: Option
     Ok(row.is_some_and(|(team, collection)| team && collection))
 }
 
-/// When the working public link of the document was created, None without one
-/// When the document's working link was created and who it is for ("public" or "organization"), None without one
+/// The working links of the collections of a workspace: collection → (created, audience). Links work only
+/// while sharing is allowed by the installation, the workspace and the collection.
+pub async fn collection_links(
+    st: &AppState,
+    team_id: Uuid,
+) -> ApiResult<std::collections::HashMap<Uuid, (DateTime<Utc>, String)>> {
+    if !st.settings().allow_public_sharing {
+        return Ok(Default::default());
+    }
+    let rows: Vec<(Uuid, DateTime<Utc>, String)> = sqlx::query_as(
+        "SELECT DISTINCT ON (s.collection_id) s.collection_id, s.created_at, s.audience FROM shares s \
+         JOIN collections c ON c.id = s.collection_id JOIN teams t ON t.id = c.team_id \
+         WHERE s.team_id = $1 AND s.revoked_at IS NULL AND c.deleted_at IS NULL AND c.sharing AND t.sharing \
+         ORDER BY s.collection_id, s.created_at",
+    )
+    .bind(team_id)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(rows.into_iter().map(|(c, at, audience)| (c, (at, audience))).collect())
+}
+
+/// The documents a link opens, besides the home page of a link to a collection: the document, its
+/// nested documents when the link includes them, or every published document of the collection
+pub async fn link_documents(st: &AppState, share: &PublicShare) -> ApiResult<Vec<Uuid>> {
+    Ok(match (&share.document, &share.collection) {
+        (Some(root), _) => {
+            let mut ids = vec![root.id];
+            if share.include_children {
+                ids.extend(shared_descendants(st, root.id).await?.into_iter().map(|n| n.id));
+            }
+            ids
+        }
+        (None, Some(c)) => collection_documents(st, c.id).await?.into_iter().map(|n| n.id).collect(),
+        (None, None) => vec![],
+    })
+}
+
+/// Whether a link to its collection opens the document: published, not archived, not a template
+fn in_collection_link(d: &crate::models::DocRow) -> bool {
+    d.published_at.is_some() && d.archived_at.is_none() && d.deleted_at.is_none() && !d.template
+}
+
+/// When the document became readable through a working link (its own or the one of its collection)
+/// and who that link is for ("public" or "organization"), None without one
 pub async fn public_since(
     st: &AppState,
     d: &crate::models::DocRow,
@@ -155,23 +264,21 @@ pub async fn public_since(
         return Ok(None);
     }
     let row: Option<(chrono::DateTime<chrono::Utc>, String)> = sqlx::query_as(
-        "SELECT created_at, audience FROM shares WHERE document_id = $1 AND revoked_at IS NULL ORDER BY created_at LIMIT 1",
+        "SELECT created_at, audience FROM shares WHERE revoked_at IS NULL \
+         AND (document_id = $1 OR ($3 AND collection_id = $2)) \
+         ORDER BY created_at LIMIT 1",
     )
     .bind(d.id)
+    .bind(d.collection_id)
+    .bind(in_collection_link(d))
     .fetch_optional(&st.db)
     .await?;
     Ok(row)
 }
 
 pub async fn info(State(st): State<AppState>, auth: Auth, Json(b): Json<DocReq>) -> ApiResult<Json<Value>> {
-    let (d, _) = load_doc(&st.db, &auth, &b.document_id, Access::Read).await?;
-    let row: Option<ShareRow> = sqlx::query_as(&format!(
-        "{SHARE_SELECT} WHERE s.document_id = $1 AND s.revoked_at IS NULL ORDER BY s.created_at LIMIT 1"
-    ))
-    .bind(d.id)
-    .fetch_optional(&st.db)
-    .await?;
-    match row {
+    let subject = subject(&st, &auth, &b, false).await?;
+    match subject.link(&st).await? {
         Some(s) => ok(share_json(&st, s).await?),
         None => ok(Value::Null),
     }
@@ -179,21 +286,28 @@ pub async fn info(State(st): State<AppState>, auth: Auth, Json(b): Json<DocReq>)
 
 pub async fn create(State(st): State<AppState>, auth: Auth, Json(b): Json<DocReq>) -> ApiResult<Json<Value>> {
     auth.require_writer()?;
-    let (d, _) = load_doc(&st.db, &auth, &b.document_id, Access::Read).await?;
-    if d.published_at.is_none() {
-        return Err(ApiError::bad_request("Publish the document before sharing it"));
-    }
+    let subject = subject(&st, &auth, &b, true).await?;
+    let team_id = subject.team_id();
+    let collection_id = match &subject {
+        Subject::Document(d) => {
+            if d.published_at.is_none() {
+                return Err(ApiError::bad_request("Publish the document before sharing it"));
+            }
+            d.collection_id
+        }
+        Subject::Collection(c) => Some(c.id),
+    };
     if !st.settings().allow_public_sharing {
         return Err(ApiError::forbidden("Public links have been disabled by the administrator"));
     }
     let (sharing,): (bool,) = sqlx::query_as("SELECT sharing FROM teams WHERE id = $1")
-        .bind(d.team_id)
+        .bind(team_id)
         .fetch_one(&st.db)
         .await?;
     if !sharing {
         return Err(ApiError::forbidden("Public sharing is disabled for this workspace"));
     }
-    if let Some(cid) = d.collection_id {
+    if let Some(cid) = collection_id {
         let (cs,): (bool,) = sqlx::query_as("SELECT sharing FROM collections WHERE id = $1")
             .bind(cid)
             .fetch_one(&st.db)
@@ -202,36 +316,38 @@ pub async fn create(State(st): State<AppState>, auth: Auth, Json(b): Json<DocReq
             return Err(ApiError::forbidden("Public sharing is disabled for this collection"));
         }
     }
-    let existing: Option<ShareRow> = sqlx::query_as(&format!(
-        "{SHARE_SELECT} WHERE s.document_id = $1 AND s.revoked_at IS NULL ORDER BY s.created_at LIMIT 1"
-    ))
-    .bind(d.id)
-    .fetch_optional(&st.db)
-    .await?;
-    if let Some(s) = existing {
+    if let Some(s) = subject.link(&st).await? {
         return ok(share_json(&st, s).await?);
     }
     let audience = b.audience.as_deref().unwrap_or("public");
     valid_audience(audience)?;
     if audience == "organization" {
-        require_organization_domains(&st, d.team_id).await?;
+        require_organization_domains(&st, team_id).await?;
     }
+    let (document_id, collection_id) = match &subject {
+        Subject::Document(d) => (Some(d.id), None),
+        Subject::Collection(c) => (None, Some(c.id)),
+    };
     let id = Uuid::new_v4();
-    sqlx::query("INSERT INTO shares (id, url_id, team_id, document_id, created_by, audience) VALUES ($1, $2, $3, $4, $5, $6)")
-        .bind(id)
-        // long random token: public links must not be guessable
-        .bind(random_string(24))
-        .bind(d.team_id)
-        .bind(d.id)
-        .bind(auth.user.id)
-        .bind(audience)
-        .execute(&st.db)
-        .await?;
+    sqlx::query(
+        "INSERT INTO shares (id, url_id, team_id, document_id, collection_id, created_by, audience) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(id)
+    // long random token: public links must not be guessable
+    .bind(random_string(24))
+    .bind(team_id)
+    .bind(document_id)
+    .bind(collection_id)
+    .bind(auth.user.id)
+    .bind(audience)
+    .execute(&st.db)
+    .await?;
     let s: ShareRow = sqlx::query_as(&format!("{SHARE_SELECT} WHERE s.id = $1"))
         .bind(id)
         .fetch_one(&st.db)
         .await?;
-    audit::record_in(&st, &auth, Some(d.team_id), "shares.create", Target::document(d.id, &d.title), json!({ "audience": audience })).await;
+    audit::record_in(&st, &auth, Some(team_id), "shares.create", subject.target(), json!({ "audience": audience })).await;
     ok(share_json(&st, s).await?)
 }
 
@@ -252,11 +368,11 @@ pub struct UpdateReq {
 
 /// Changes the options of a public link; same people as revoking it.
 pub async fn update(State(st): State<AppState>, auth: Auth, Json(b): Json<UpdateReq>) -> ApiResult<Json<Value>> {
-    let d = manageable(&st, &auth, b.id).await?;
+    let subject = manageable(&st, &auth, b.id).await?;
     if let Some(a) = &b.audience {
         valid_audience(a)?;
         if a == "organization" {
-            require_organization_domains(&st, d.team_id).await?;
+            require_organization_domains(&st, subject.team_id()).await?;
         }
     }
     // the pages of a link for the organization are never indexed
@@ -279,31 +395,43 @@ pub async fn update(State(st): State<AppState>, auth: Auth, Json(b): Json<Update
         "showLastUpdated": s.show_last_updated,
         "audience": s.audience,
     });
-    audit::record_in(&st, &auth, Some(d.team_id), "shares.update", Target::document(d.id, &d.title), data).await;
+    audit::record_in(&st, &auth, Some(subject.team_id()), "shares.update", subject.target(), data).await;
     ok(share_json(&st, s).await?)
 }
 
-/// The document of a link that `auth` may change or revoke: who created it, admins, editors of the document
-async fn manageable(st: &AppState, auth: &Auth, id: Uuid) -> ApiResult<crate::models::DocRow> {
-    let row: Option<(Uuid, Uuid)> = sqlx::query_as("SELECT document_id, created_by FROM shares WHERE id = $1 AND revoked_at IS NULL")
-        .bind(id)
-        .fetch_optional(&st.db)
-        .await?;
-    let (doc_id, created_by) = row.ok_or_else(|| ApiError::not_found("Share not found"))?;
-    let (d, access) = load_doc(&st.db, auth, &doc_id.to_string(), Access::Read).await?;
+/// The document or collection of a link that `auth` may change or revoke: who created it, admins,
+/// editors of the document or of the collection
+async fn manageable(st: &AppState, auth: &Auth, id: Uuid) -> ApiResult<Subject> {
+    let row: Option<(Option<Uuid>, Option<Uuid>, Uuid)> =
+        sqlx::query_as("SELECT document_id, collection_id, created_by FROM shares WHERE id = $1 AND revoked_at IS NULL")
+            .bind(id)
+            .fetch_optional(&st.db)
+            .await?;
+    let (doc_id, collection_id, created_by) = row.ok_or_else(|| ApiError::not_found("Share not found"))?;
+    let (subject, access) = match (doc_id, collection_id) {
+        (Some(doc_id), _) => {
+            let (d, a) = load_doc(&st.db, auth, &doc_id.to_string(), Access::Read).await?;
+            (Subject::Document(Box::new(d)), a)
+        }
+        (None, Some(cid)) => {
+            let (c, a) = load_collection(&st.db, auth, &cid.to_string(), Access::Read).await?;
+            (Subject::Collection(Box::new(c)), a)
+        }
+        (None, None) => return Err(ApiError::not_found("Share not found")),
+    };
     if !(created_by == auth.user.id || auth.is_admin() || access == Access::Write) {
         return Err(ApiError::forbidden("You cannot change this share"));
     }
-    Ok(d)
+    Ok(subject)
 }
 
 pub async fn revoke(State(st): State<AppState>, auth: Auth, Json(b): Json<IdReq>) -> ApiResult<Json<Value>> {
-    let d = manageable(&st, &auth, b.id).await?;
+    let subject = manageable(&st, &auth, b.id).await?;
     sqlx::query("UPDATE shares SET revoked_at = now() WHERE id = $1")
         .bind(b.id)
         .execute(&st.db)
         .await?;
-    audit::record_in(&st, &auth, Some(d.team_id), "shares.revoke", Target::document(d.id, &d.title), json!({})).await;
+    audit::record_in(&st, &auth, Some(subject.team_id()), "shares.revoke", subject.target(), json!({})).await;
     ok(json!({ "success": true }))
 }
 
@@ -315,7 +443,11 @@ pub async fn revoke(State(st): State<AppState>, auth: Auth, Json(b): Json<IdReq>
 pub struct PublicShare {
     pub id: Uuid,
     pub url_id: String,
-    pub document: crate::models::DocRow,
+    pub team_id: Uuid,
+    /// the document of the link, None for a link to a collection
+    pub document: Option<crate::models::DocRow>,
+    /// the collection of the link, None for a link to a document
+    pub collection: Option<Collection>,
     pub team_name: String,
     pub include_children: bool,
     pub allow_indexing: bool,
@@ -325,13 +457,14 @@ pub struct PublicShare {
 }
 
 /// The public link `share` (its id or its token), None when it doesn't exist or doesn't work any
-/// more: revoked, sharing turned off, the document unpublished or deleted.
+/// more: revoked, sharing turned off, the document unpublished or deleted, the collection deleted.
 pub async fn public_share(st: &AppState, share: &str) -> ApiResult<Option<PublicShare>> {
     if !st.settings().allow_public_sharing {
         return Ok(None);
     }
-    type Row = (Uuid, String, Uuid, bool, bool, bool, String);
-    const COLS: &str = "SELECT id, url_id, document_id, include_children, allow_indexing, show_last_updated, audience FROM shares";
+    type Row = (Uuid, String, Option<Uuid>, Option<Uuid>, bool, bool, bool, String);
+    const COLS: &str =
+        "SELECT id, url_id, document_id, collection_id, include_children, allow_indexing, show_last_updated, audience FROM shares";
     let row: Option<Row> = match crate::util::parse_id(share) {
         crate::util::IdRef::Uuid(u) => {
             sqlx::query_as(&format!("{COLS} WHERE id = $1 AND revoked_at IS NULL")).bind(u).fetch_optional(&st.db).await?
@@ -340,15 +473,45 @@ pub async fn public_share(st: &AppState, share: &str) -> ApiResult<Option<Public
             sqlx::query_as(&format!("{COLS} WHERE url_id = $1 AND revoked_at IS NULL")).bind(u).fetch_optional(&st.db).await?
         }
     };
-    let Some((id, url_id, doc_id, include_children, allow_indexing, show_last_updated, audience)) = row else { return Ok(None) };
-    let d = crate::perm::find_doc(&st.db, Uuid::nil(), &doc_id.to_string()).await?;
-    if d.published_at.is_none() || d.deleted_at.is_some() || !sharing_enabled(st, d.team_id, d.collection_id).await? {
+    let Some((id, url_id, doc_id, collection_id, include_children, allow_indexing, show_last_updated, audience)) = row else {
+        return Ok(None);
+    };
+    let (team_id, document, collection) = match (doc_id, collection_id) {
+        (Some(doc_id), _) => {
+            let d = crate::perm::find_doc(&st.db, Uuid::nil(), &doc_id.to_string()).await?;
+            if d.published_at.is_none() || d.deleted_at.is_some() {
+                return Ok(None);
+            }
+            (d.team_id, Some(d), None)
+        }
+        (None, Some(cid)) => {
+            let c = crate::perm::find_collection(&st.db, &cid.to_string()).await?;
+            if c.deleted_at.is_some() {
+                return Ok(None);
+            }
+            (c.team_id, None, Some(c))
+        }
+        (None, None) => return Ok(None),
+    };
+    let cid = document.as_ref().map_or(collection_id, |d| d.collection_id);
+    if !sharing_enabled(st, team_id, cid).await? {
         return Ok(None);
     }
-    let (team_name,): (String,) = sqlx::query_as("SELECT name FROM teams WHERE id = $1").bind(d.team_id).fetch_one(&st.db).await?;
+    let (team_name,): (String,) = sqlx::query_as("SELECT name FROM teams WHERE id = $1").bind(team_id).fetch_one(&st.db).await?;
     // the pages of a link for the organization are never indexed
     let allow_indexing = allow_indexing && audience == "public";
-    Ok(Some(PublicShare { id, url_id, document: d, team_name, include_children, allow_indexing, show_last_updated, audience }))
+    Ok(Some(PublicShare {
+        id,
+        url_id,
+        team_id,
+        document,
+        collection,
+        team_name,
+        include_children,
+        allow_indexing,
+        show_last_updated,
+        audience,
+    }))
 }
 
 /// Whether `auth` may read the document of a link: anyone for public links. Links for the organization
@@ -356,7 +519,7 @@ pub async fn public_share(st: &AppState, share: &str) -> ApiResult<Option<Public
 /// and belongs to one of the organization domains of the workspace. Returns whether the reader is a
 /// member of the workspace.
 pub async fn check_audience(st: &AppState, auth: Option<&Auth>, share: &PublicShare) -> ApiResult<bool> {
-    let team_id = share.document.team_id;
+    let team_id = share.team_id;
     let Some(auth) = auth else {
         if share.audience == "public" {
             return Ok(false);
@@ -406,7 +569,8 @@ pub async fn verified_email(st: &AppState, user: &crate::models::User) -> ApiRes
     Ok(verified)
 }
 
-/// A document of a public link: the shared one, or one nested in it when the link includes them
+/// A document of a public link: the shared one, one nested in it when the link includes them, or
+/// one of the collection of the link
 #[derive(Serialize, FromRow, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedNode {
@@ -435,6 +599,32 @@ pub async fn shared_descendants(st: &AppState, root: Uuid) -> ApiResult<Vec<Shar
     .await?)
 }
 
+/// The documents of a link to a collection: the published ones (not archived, deleted nor templates),
+/// in the order of the sidebar. A document whose parent is not among them (a draft, an archived one) is
+/// shown at the top level, as in the sidebar of the workspace.
+pub async fn collection_documents(st: &AppState, collection: Uuid) -> ApiResult<Vec<SharedNode>> {
+    let mut nodes: Vec<SharedNode> = sqlx::query_as(
+        "SELECT id, url_id, parent_document_id, title, emoji, updated_at FROM documents WHERE collection_id = $1 \
+         AND published_at IS NOT NULL AND deleted_at IS NULL AND archived_at IS NULL AND template = false \
+         ORDER BY position, title",
+    )
+    .bind(collection)
+    .fetch_all(&st.db)
+    .await?;
+    lift_orphans(&mut nodes);
+    Ok(nodes)
+}
+
+/// Documents whose parent is not in the list move to the top level
+fn lift_orphans(nodes: &mut [SharedNode]) {
+    let ids: std::collections::HashSet<Uuid> = nodes.iter().map(|n| n.id).collect();
+    for n in nodes.iter_mut() {
+        if n.parent_document_id.is_some_and(|p| !ids.contains(&p)) {
+            n.parent_document_id = None;
+        }
+    }
+}
+
 /// GET /s/:share/sitemap.xml - the pages of a public link that search engines may index
 pub async fn sitemap(
     State(st): State<AppState>,
@@ -447,11 +637,20 @@ pub async fn sitemap(
         return StatusCode::NOT_FOUND.into_response();
     }
     let base = format!("{}/s/{}", st.cfg.url.trim_end_matches('/'), s.url_id);
-    let mut pages = vec![(base.clone(), s.document.updated_at)];
-    if s.include_children {
-        if let Ok(children) = shared_descendants(&st, s.document.id).await {
-            pages.extend(children.into_iter().map(|c| (format!("{base}/doc/{}", c.url_id), c.updated_at)));
+    let mut pages = vec![];
+    let nested = match (&s.document, &s.collection) {
+        (Some(d), _) => {
+            pages.push((base.clone(), d.updated_at));
+            if s.include_children { shared_descendants(&st, d.id).await } else { Ok(vec![]) }
         }
+        (None, Some(c)) => {
+            pages.push((base.clone(), c.updated_at));
+            collection_documents(&st, c.id).await
+        }
+        (None, None) => Ok(vec![]),
+    };
+    if let Ok(nested) = nested {
+        pages.extend(nested.into_iter().map(|c| (format!("{base}/doc/{}", c.url_id), c.updated_at)));
     }
     let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
     for (loc, at) in pages {
@@ -481,4 +680,29 @@ pub async fn shared_page(State(st): State<AppState>, axum::extract::Path(params)
         res.headers_mut().insert(header::HeaderName::from_static("x-robots-tag"), header::HeaderValue::from_static("noindex, nofollow"));
     }
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(id: u128, parent: Option<u128>) -> SharedNode {
+        SharedNode {
+            id: Uuid::from_u128(id),
+            url_id: format!("doc{id:07}"),
+            parent_document_id: parent.map(Uuid::from_u128),
+            title: String::new(),
+            emoji: None,
+            updated_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn documents_without_their_parent_move_to_the_top_level() {
+        // 3 is nested in 9, a draft that is not part of the link
+        let mut nodes = vec![node(1, None), node(2, Some(1)), node(3, Some(9))];
+        lift_orphans(&mut nodes);
+        let parents: Vec<_> = nodes.iter().map(|n| n.parent_document_id).collect();
+        assert_eq!(parents, vec![None, Some(Uuid::from_u128(1)), None]);
+    }
 }

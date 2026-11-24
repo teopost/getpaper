@@ -2021,6 +2021,94 @@ body.resizing-sidebar {
   color: var(--text);
   font-weight: 500;
 }
+.shared-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--divider);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.shared-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  outline: none;
+  box-shadow: none;
+}
+.shared-search input::-webkit-search-cancel-button {
+  display: none;
+}
+.shared-search-clear {
+  display: inline-flex;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.shared-search-empty {
+  padding: 8px;
+}
+.shared-search-result {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 14px;
+}
+.shared-search-result:hover {
+  background: var(--hover);
+}
+.shared-search-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.shared-search-context {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.shared-search-context mark {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+.shared-tree-home {
+  margin-bottom: 4px;
+  color: var(--text);
+  font-weight: 500;
+}
+.shared-collection-list {
+  list-style: none;
+  margin: 24px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--divider);
+}
+.shared-collection-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--divider);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.shared-collection-link:hover {
+  background: var(--hover);
+}
 .shared-tree-title {
   overflow: hidden;
   text-overflow: ellipsis;

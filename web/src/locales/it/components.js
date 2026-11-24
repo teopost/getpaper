@@ -204,4 +204,17 @@ export default {
   '{name} resolved a thread in': '{name} ha risolto una discussione in',
   '{name} gave you access to': '{name} ti ha dato accesso a',
   '{name} accepted your invitation and joined the workspace': '{name} ha accettato il tuo invito ed è entrato nel workspace',
+  // link of a whole collection (components/PublicLink.jsx, components/CollectionSharePanel.jsx)
+  'People of {domains} can view the documents of this collection after signing in':
+    'Le persone di {domains} possono vedere i documenti di questa collezione dopo aver effettuato l\'accesso',
+  'Anyone with the link can view the documents of this collection': 'Chiunque abbia il link può vedere i documenti di questa collezione',
+  'Turn on "Public document sharing" in Edit… to share this collection.':
+    'Attiva "Condivisione pubblica dei documenti" in Modifica… per condividere questa collezione.',
+  'Drafts, archived documents and templates are not part of the link. New documents are added as soon as they are published.':
+    'Bozze, documenti archiviati e modelli non fanno parte del link. I nuovi documenti vengono aggiunti appena pubblicati.',
+  // collections readable through their link (sidebar, collection page)
+  'The whole collection is shared with the people of {domains} (since {date})':
+    'L\'intera collezione è condivisa con le persone di {domains} (dal {date})',
+  'Public: anyone with the link can read the whole collection (since {date})':
+    'Pubblica: chiunque abbia il link può leggere l\'intera collezione (dal {date})',
 };

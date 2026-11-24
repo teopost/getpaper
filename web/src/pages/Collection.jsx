@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Bell, BellOff, Download, MoreHorizontal, Pencil, Plus, Star, Trash2, Upload, Search as SearchIcon, Lock } from 'lucide-react';
-import { api, collectionUrl, docUrl, downloadText, slugify, upload } from '../api';
+import { Bell, BellOff, Building2, Download, Globe, MoreHorizontal, Pencil, Plus, Star, Trash2, Upload, Search as SearchIcon, Lock } from 'lucide-react';
+import { api, collectionUrl, docUrl, downloadText, formatDate, slugify, upload } from '../api';
 import { useApp } from '../store';
 import Scene from '../components/Scene';
 import DocumentList from '../components/DocumentList';
 import PinnedDocs from '../components/PinnedDocs';
 import { CollectionIcon } from '../components/icons';
-import { Button, IconButton, Menu, Spinner, Tabs, Empty, ConfirmModal } from '../components/ui';
+import { Button, IconButton, Menu, Popover, Spinner, Tabs, Empty, ConfirmModal } from '../components/ui';
+import CollectionSharePanel from '../components/CollectionSharePanel';
 import CollectionModal from '../components/CollectionModal';
 import { useToast } from '../components/Toast';
 import { t } from '../i18n';
@@ -17,7 +18,7 @@ export default function CollectionPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { createDoc, refreshCollections, refreshAllTrees, refreshTree, isAdmin, user, collections, starredIds, toggleStar } = useApp();
+  const { createDoc, refreshCollections, refreshAllTrees, refreshTree, isAdmin, user, collections, starredIds, toggleStar, team } = useApp();
   const [collection, setCollection] = useState(null);
   const [error, setError] = useState(null);
   const [tab, setTab] = useState('updated');
@@ -52,7 +53,7 @@ export default function CollectionPage() {
   // keep in sync with edits made via the sidebar
   useEffect(() => {
     const c = collections.find((x) => x.id === collection?.id);
-    if (c && collection && (c.name !== collection.name || c.color !== collection.color || c.icon !== collection.icon || c.permission !== collection.permission)) {
+    if (c && collection && (c.name !== collection.name || c.color !== collection.color || c.icon !== collection.icon || c.permission !== collection.permission || c.sharedAt !== collection.sharedAt || c.shareAudience !== collection.shareAudience)) {
       setCollection((prev) => ({ ...prev, ...c }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -132,6 +133,29 @@ export default function CollectionPage() {
           <CollectionIcon collection={collection} size={16} />
           <span>{collection.name}</span>
           {!collection.permission && <Lock size={13} className="muted" title={t('Private')} />}
+          {collection.sharedAt &&
+            (collection.shareAudience === 'organization' ? (
+              <span
+                className="public-badge"
+                title={t('The whole collection is shared with the people of {domains} (since {date})', {
+                  domains: team.organizationDomains || '-',
+                  date: formatDate(collection.sharedAt),
+                })}
+              >
+                <Building2 size={13} />
+                {t('Organization')}
+              </span>
+            ) : (
+              <span
+                className="public-badge"
+                title={t('Public: anyone with the link can read the whole collection (since {date})', {
+                  date: formatDate(collection.sharedAt),
+                })}
+              >
+                <Globe size={13} />
+                {t('Public')}
+              </span>
+            ))}
         </span>
       }
       actions={
@@ -146,6 +170,18 @@ export default function CollectionPage() {
           >
             <Star size={18} fill={starredIds.has(collection.id) ? 'currentColor' : 'none'} />
           </IconButton>
+          {canWrite && (
+            <Popover trigger={<Button variant="secondary">{t('Share')}</Button>} width={420}>
+              <CollectionSharePanel
+                collection={collection}
+                onChange={(s) => {
+                  // the badge here and the icon in the sidebar
+                  setCollection((c) => ({ ...c, sharedAt: s ? s.createdAt : null, shareAudience: s ? s.audience : null }));
+                  refreshCollections();
+                }}
+              />
+            </Popover>
+          )}
           {canWrite && (
             <Button icon={<Plus size={16} />} onClick={() => createDoc({ collectionId: collection.id })}>
               {t('New doc')}

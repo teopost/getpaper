@@ -725,7 +725,13 @@ function Shares() {
               {shares.map((s) => (
                 <tr key={s.id}>
                   <td>
-                    <Link to={docUrl({ title: s.documentTitle, urlId: s.documentUrlId })}>{s.documentTitle || t('Untitled')}</Link>
+                    {s.collectionId ? (
+                      <Link to={collectionUrl({ name: s.collectionName, urlId: s.collectionUrlId })}>
+                        {s.collectionName} <span className="muted small">({t('whole collection')})</span>
+                      </Link>
+                    ) : (
+                      <Link to={docUrl({ title: s.documentTitle, urlId: s.documentUrlId })}>{s.documentTitle || t('Untitled')}</Link>
+                    )}
                   </td>
                   <td className="muted">{s.createdByName}</td>
                   <td className="muted">{s.views}</td>

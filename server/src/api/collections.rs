@@ -23,10 +23,20 @@ pub struct CollectionOut {
     #[serde(flatten)]
     c: Collection,
     access: &'static str,
+    /// readable by everyone with its link (/s/…) since then, None without a working link
+    shared_at: Option<DateTime<Utc>>,
+    /// who that link is for: "public" (anyone) or "organization" (its signed-in people)
+    share_audience: Option<String>,
 }
 
 fn out(c: Collection, a: Access) -> CollectionOut {
-    CollectionOut { c, access: a.as_str() }
+    CollectionOut { c, access: a.as_str(), shared_at: None, share_audience: None }
+}
+
+/// With the working link of the collection, if any (see shares::collection_links)
+fn out_shared(c: Collection, a: Access, links: &HashMap<Uuid, (DateTime<Utc>, String)>) -> CollectionOut {
+    let link = links.get(&c.id).cloned();
+    CollectionOut { c, access: a.as_str(), shared_at: link.as_ref().map(|l| l.0), share_audience: link.map(|l| l.1) }
 }
 
 /// "private" (or "") => NULL, otherwise "read" / "read_write"
@@ -66,6 +76,7 @@ pub async fn list(State(st): State<AppState>, auth: Auth) -> ApiResult<Json<Valu
     .fetch_all(&st.db)
     .await?;
     let mems: HashMap<Uuid, String> = mems.into_iter().collect();
+    let links = crate::api::shares::collection_links(&st, team).await?;
     let result: Vec<CollectionOut> = cols
         .into_iter()
         // an API key limited to some collections lists only those
@@ -75,7 +86,7 @@ pub async fn list(State(st): State<AppState>, auth: Auth) -> ApiResult<Json<Valu
             if a == Access::None {
                 None
             } else {
-                Some(out(c, a))
+                Some(out_shared(c, a, &links))
             }
         })
         .collect();
@@ -89,7 +100,8 @@ pub struct IdReq {
 
 pub async fn info(State(st): State<AppState>, auth: Auth, Json(b): Json<IdReq>) -> ApiResult<Json<Value>> {
     let (c, a) = load_collection(&st.db, &auth, &b.id, Access::Read).await?;
-    ok(out(c, a))
+    let links = crate::api::shares::collection_links(&st, c.team_id).await?;
+    ok(out_shared(c, a, &links))
 }
 
 #[derive(Deserialize)]

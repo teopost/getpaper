@@ -412,7 +412,7 @@ export default {
   'See the changes of this person': 'Vedi le modifiche di questa persona',
   'Set a password': 'Ha impostato una password',
   'Settings and API keys': 'Impostazioni e chiavi API',
-  'Shared a document publicly': 'Ha condiviso pubblicamente un documento',
+  'Created a link to share': 'Ha creato un link di condivisione',
   'Sign-ins': 'Accessi',
   'Sign-ins and failed sign-ins, new accounts, general settings, superadmins and workspaces created or deleted. What happens inside a workspace is in its Settings → Activity, for its admins.': 'Accessi riusciti e non riusciti, nuovi account, impostazioni generali, superadmin e workspace creati o eliminati. Ciò che succede dentro un workspace è in Impostazioni → Attività di quel workspace, per i suoi amministratori.',
   'Sign-ins and the actions of people are recorded for workspace admins (Settings → Activity) and for superadmins (Audit log). Recording the activity of employees can be subject to labour and privacy rules: check them before choosing how long to keep it.': 'Gli accessi e le azioni delle persone vengono registrati per gli amministratori dei workspace (Impostazioni → Attività) e per i superadmin (Registro di audit). La registrazione dell’attività dei dipendenti può essere soggetta a norme sul lavoro e sulla privacy: verificale prima di scegliere per quanto conservarla.',
@@ -582,4 +582,5 @@ export default {
   'How calls are signed': 'Come sono firmate le chiamate',
   'Every request has the header X-GetPaper-Signature: t=<time>,s=<signature>, where the signature is the HMAC-SHA256, in hexadecimal, of "<time>.<body>" with the secret. X-GetPaper-Event names the event.':
     'Ogni richiesta ha l’intestazione X-GetPaper-Signature: t=<time>,s=<signature>, dove la firma è l’HMAC-SHA256, in esadecimale, di "<time>.<body>" con il segreto. X-GetPaper-Event indica l’evento.',
+  'whole collection': 'intera collezione',
 };

@@ -32,6 +32,7 @@ import {
   PinOff,
   Link2,
   Code,
+  Library,
 } from 'lucide-react';
 import {
   api,
@@ -46,6 +47,7 @@ import {
 import { useApp } from '../store';
 import Editor from '../editor/Editor';
 import DocumentAccess from '../components/DocumentAccess';
+import PublicLink from '../components/PublicLink';
 import { flatText, locateAnchor } from '../editor/extensions';
 import Scene from '../components/Scene';
 import { CollectionIcon, DocIcon } from '../components/icons';
@@ -62,20 +64,18 @@ import { replaceTemplateVariables } from '../templates';
 // Share popover
 // ---------------------------------------------------------------------------
 
-/** onChange(share): the public link was created (share) or revoked (null) */
+/** onChange(share): the link that makes the document readable outside the workspace (its own, or the
+ * one of its collection) after a change, null without one */
 const sharePanelCache = new Map();
 
 function SharePanel({ doc, onChange }) {
-  const { instance, team } = useApp();
-  const domains = team.organizationDomains || '';
   // the last answers for this document: a reopened panel shows them at once and refreshes them
   const cached = sharePanelCache.get(doc.id);
   const [fromCache] = useState(!!cached);
   const [share, setShare] = useState(cached ? cached.share : undefined);
   const [access, setAccess] = useState(cached ? cached.access : undefined);
-  // who a new link is for: the organization when its domains are set, the safer choice
-  const [audience, setAudience] = useState(domains ? 'organization' : 'public');
-  const [busy, setBusy] = useState(false);
+  // the link of the whole collection, when there is one: it opens this document too
+  const [collectionShare, setCollectionShare] = useState(cached ? cached.collectionShare : null);
   const toast = useToast();
   // the link and the people with access load together, so the panel appears at its final size
   useEffect(() => {
@@ -85,51 +85,31 @@ function SharePanel({ doc, onChange }) {
       doc.publishedAt
         ? api('documents.memberships', { id: doc.id }).catch(() => ({ users: [], groups: [], viewers: [], canManage: false }))
         : null,
-    ]).then(([s, a]) => {
-      sharePanelCache.set(doc.id, { share: s, access: a });
+      // people who can read only this document can't see the collection, nor its link
+      doc.collectionId ? api('shares.info', { collectionId: doc.collectionId }).catch(() => null) : null,
+    ]).then(([s, a, c]) => {
+      sharePanelCache.set(doc.id, { share: s, access: a, collectionShare: c });
       if (!live) return;
       setShare(s);
       setAccess(a);
+      setCollectionShare(c);
     });
     return () => {
       live = false;
     };
-  }, [doc.id, doc.publishedAt]);
+  }, [doc.id, doc.publishedAt, doc.collectionId]);
   useEffect(() => {
-    if (share !== undefined) sharePanelCache.set(doc.id, { share, access });
-  }, [doc.id, share, access]);
+    if (share !== undefined) sharePanelCache.set(doc.id, { share, access, collectionShare });
+  }, [doc.id, share, access, collectionShare]);
   // until the first answers arrive the popover stays invisible (see .share-panel.loading)
   if (share === undefined || (doc.publishedAt && access === undefined)) return <div className="share-panel loading" />;
   const internalUrl = `${window.location.origin}${docUrl(doc)}`;
-  const toggle = async (on) => {
-    setBusy(true);
-    try {
-      if (on) {
-        const created = await api('shares.create', { documentId: doc.id, audience });
-        setShare(created);
-        onChange?.(created);
-      } else {
-        await api('shares.revoke', { id: share.id });
-        setShare(null);
-        onChange?.(null);
-      }
-    } catch (e) {
-      toast(e.message, 'error');
-    } finally {
-      setBusy(false);
-    }
+  // archived documents and templates are not part of the link of their collection
+  const viaCollection = collectionShare && doc.publishedAt && !doc.archivedAt && !doc.template ? collectionShare : null;
+  const changed = (s) => {
+    setShare(s);
+    onChange?.(s || viaCollection);
   };
-  const changeAudience = async (value) => {
-    if (!share) return setAudience(value);
-    try {
-      const updated = await api('shares.update', { id: share.id, audience: value });
-      setShare(updated);
-      onChange?.(updated);
-    } catch (e) {
-      toast(e.message, 'error');
-    }
-  };
-  const forOrganization = (share ? share.audience : audience) === 'organization';
   return (
     <div className="share-panel">
       {doc.publishedAt && (
@@ -138,64 +118,36 @@ function SharePanel({ doc, onChange }) {
           <div className="share-divider" />
         </>
       )}
-      {instance.allowPublicSharing === false ? (
-        <div className="muted small">{t('Public links have been disabled by the administrator.')}</div>
-      ) : (
-      <>
-      <div className="share-row">
-        {forOrganization ? <Building2 size={20} className="muted" /> : <Globe size={20} className="muted" />}
-        <div className="grow">
-          <div className="share-title">{forOrganization ? t('Share with your organization') : t('Publish to internet')}</div>
-          <div className="muted small">
-            {!share
-              ? t('Only members of this workspace can view')
-              : forOrganization
-                ? t('People of {domains} can view this document after signing in', { domains })
-                : t('Anyone with the link can view this document')}
+      {viaCollection && (
+        <div className="share-row">
+          <Library size={20} className="muted" />
+          <div className="grow">
+            <div className="share-title">{t('Shared with the collection')}</div>
+            <div className="muted small">
+              {viaCollection.audience === 'organization'
+                ? t('The link of the collection {name} opens this document for the people of the organization', {
+                    name: viaCollection.collectionName,
+                  })
+                : t('Anyone with the link of the collection {name} can view this document', { name: viaCollection.collectionName })}
+            </div>
           </div>
-        </div>
-        <Switch checked={!!share} disabled={busy || share === undefined || !doc.publishedAt} onChange={toggle} />
-      </div>
-      {!doc.publishedAt && <div className="muted small">{t('Publish the document before sharing it publicly.')}</div>}
-      {(domains || share?.audience === 'organization') && doc.publishedAt && (
-        <Field label={t('Who can open the link')}>
-          <select value={share ? share.audience : audience} onChange={(e) => changeAudience(e.target.value)} disabled={busy}>
-            <option value="organization" disabled={!domains}>
-              {t('People of {domains}, signed in', { domains: domains || '-' })}
-            </option>
-            <option value="public">{t('Anyone with the link')}</option>
-          </select>
-        </Field>
-      )}
-      {share && (
-        <div className="row gap">
-          <input readOnly value={share.url} className="grow" onFocus={(e) => e.target.select()} />
-          <Button
-            variant="secondary"
-            icon={<Copy size={14} />}
+          <IconButton
+            title={t('Copy')}
             onClick={async () => {
-              await copyToClipboard(share.url);
-              toast(forOrganization ? t('Link copied to clipboard') : t('Public link copied to clipboard'));
+              await copyToClipboard(`${viaCollection.url}/doc/${doc.urlId}`);
+              toast(t('Link copied to clipboard'));
             }}
           >
-            {t('Copy')}
-          </Button>
+            <Copy size={16} />
+          </IconButton>
         </div>
       )}
-      {share && (
-        <div className="muted small" title={share.lastAccessedAt ? new Date(share.lastAccessedAt).toLocaleString() : undefined}>
-          {share.views > 0
-            ? t(share.views === 1 ? 'Opened once, {time}' : 'Opened {count} times, last {time}', {
-                count: share.views,
-                time: timeAgo(share.lastAccessedAt),
-              })
-            : t('Nobody has opened the link yet')}
-        </div>
-      )}
-      {share?.audience === 'organization' && <LinkReaders readers={share.readers || []} />}
-      {share && <ShareOptions share={share} onChange={setShare} />}
-      </>
-      )}
+      <PublicLink
+        subject={{ documentId: doc.id }}
+        share={share}
+        onChange={changed}
+        blocked={doc.publishedAt ? null : t('Publish the document before sharing it publicly.')}
+      />
       <div className="share-divider" />
       <Button
         variant="secondary"
@@ -208,62 +160,6 @@ function SharePanel({ doc, onChange }) {
       >
         {t('Copy internal link')}
       </Button>
-    </div>
-  );
-}
-
-/** The people outside the workspace who opened a link for the organization */
-function LinkReaders({ readers }) {
-  const [all, setAll] = useState(false);
-  if (!readers.length) return <div className="muted small">{t('Nobody outside the workspace has opened the link yet')}</div>;
-  const shown = all ? readers : readers.slice(0, 5);
-  return (
-    <div className="doc-access">
-      <div className="share-title">{t('Read through the link')}</div>
-      {shown.map((r) => (
-        <div key={r.id} className="member-row">
-          <Avatar name={r.name} color={r.color} size={24} />
-          <span className="member-name">{r.name}</span>
-          <span className="muted small" title={new Date(r.lastViewedAt).toLocaleString()}>
-            {timeAgo(r.lastViewedAt)}
-          </span>
-        </div>
-      ))}
-      {readers.length > shown.length && (
-        <button className="link-btn muted small doc-access-more" onClick={() => setAll(true)}>
-          {t('Show {count} more', { count: readers.length - shown.length })}
-        </button>
-      )}
-    </div>
-  );
-}
-
-/** Options of a public link, as in Outline */
-function ShareOptions({ share, onChange }) {
-  const toast = useToast();
-  const set = async (field, value) => {
-    try {
-      onChange(await api('shares.update', { id: share.id, [field]: value }));
-    } catch (e) {
-      toast(e.message, 'error');
-    }
-  };
-  const options = [
-    ['includeChildDocuments', t('Include nested documents'), t('The documents inside this one can be read through the link too.')],
-    ['allowIndexing', t('Search engine indexing'), t('Search engines may list the pages of the link.')],
-    ['showLastUpdated', t('Show last modified'), t('Show when the document was last changed.')],
-  ].filter(([field]) => field !== 'allowIndexing' || share.audience !== 'organization');
-  return (
-    <div className="share-options">
-      {options.map(([field, label, hint]) => (
-        <label key={field} className="share-option">
-          <span className="grow">
-            <span className="share-option-label">{label}</span>
-            <span className="muted small">{hint}</span>
-          </span>
-          <Switch checked={!!share[field]} onChange={(v) => set(field, v)} />
-        </label>
-      ))}
     </div>
   );
 }
