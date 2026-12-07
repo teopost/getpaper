@@ -977,6 +977,9 @@ pub struct SearchReq {
     /// Search every workspace the user belongs to (session only: API keys stay in their workspace)
     #[serde(default)]
     all_workspaces: bool,
+    /// Also search archived documents (they are left out by default)
+    #[serde(default)]
+    include_archived: bool,
     limit: Option<i64>,
     offset: Option<i64>,
 }
@@ -1013,7 +1016,7 @@ pub async fn search(State(st): State<AppState>, auth: Auth, Json(b): Json<Search
            (ts_rank(d.search_vector, q) + CASE WHEN d.title ILIKE $6 THEN 1.0 ELSE 0.0 END)::real AS ranking, \
            (SELECT c.name FROM collections c WHERE c.id = d.collection_id) AS collection_name \
          {DOC_FROM} CROSS JOIN websearch_to_tsquery('simple', $4) AS q \
-         WHERE {access} AND d.archived_at IS NULL AND d.template = false AND ($5::uuid IS NULL OR d.collection_id = $5) \
+         WHERE {access} AND ($9 OR d.archived_at IS NULL) AND d.template = false AND ($5::uuid IS NULL OR d.collection_id = $5) \
            AND (d.search_vector @@ q OR d.title ILIKE $6 OR d.text ILIKE $6) \
          ORDER BY ranking DESC, d.updated_at DESC LIMIT $7 OFFSET $8"
     );
@@ -1026,6 +1029,7 @@ pub async fn search(State(st): State<AppState>, auth: Auth, Json(b): Json<Search
         .bind(format!("%{}%", escape_like(q)))
         .bind(limit)
         .bind(offset)
+        .bind(b.include_archived)
         .fetch_all(&st.db)
         .await?;
     let out: Vec<Value> = rows

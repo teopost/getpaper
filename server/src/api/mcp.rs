@@ -222,10 +222,11 @@ fn base_tool_definitions() -> Vec<Value> {
         tool(
             "search_documents",
             "Search documents",
-            "Full-text search across titles and content. Supports quotes for phrases and -word to exclude.",
+            "Full-text search across titles and content. Supports quotes for phrases and -word to exclude. Archived documents are left out unless include_archived is true.",
             json!({
                 "query": { "type": "string" },
                 "collection": coll,
+                "include_archived": { "type": "boolean", "description": "Also search archived documents (default: false)" },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
             }),
             &["query"],
@@ -385,7 +386,13 @@ async fn opt_collection(st: &AppState, auth: &Auth, args: &Value, key: &str) -> 
 
 fn doc_line(st: &AppState, d: &Value) -> String {
     let emoji = d.get("emoji").and_then(|e| e.as_str()).map(|e| format!("{e} ")).unwrap_or_default();
-    let draft = if d.get("publishedAt").map(|p| p.is_null()).unwrap_or(false) { " [draft]" } else { "" };
+    let draft = if d.get("publishedAt").map(|p| p.is_null()).unwrap_or(false) {
+        " [draft]"
+    } else if d.get("archivedAt").map(|a| !a.is_null()).unwrap_or(false) {
+        " [archived]"
+    } else {
+        ""
+    };
     format!(
         "- {emoji}{}{draft} - id: {} - updated {} by {} - {}",
         if s(d, "title").is_empty() { "Untitled" } else { s(d, "title") },
@@ -563,6 +570,7 @@ async fn call_tool(st: &AppState, auth: &Auth, name: &str, args: Value) -> Resul
                         "query": arg(&args, "query").unwrap_or_default(),
                         "collectionId": cid,
                         "allWorkspaces": args.get("all_workspaces").and_then(|v| v.as_bool()).unwrap_or(false),
+                        "includeArchived": args.get("include_archived").and_then(|v| v.as_bool()).unwrap_or(false),
                         "limit": args.get("limit").and_then(|l| l.as_i64()).unwrap_or(10),
                     }))?),
                 )

@@ -152,8 +152,8 @@ Most common commands (`make` with no arguments shows the list):
 - **Templates** with variables and placeholders, as in Outline: `{date}`, `{time}`, `{datetime}` and `{author}` are
   replaced when a document is created from the template; placeholders (`!!text!!`, or the placeholder button in the
   formatting menu of a template) are highlighted in the new document and replaced by clicking and typing.
-- **Full-text search** in PostgreSQL with highlighted results, a collection filter and search across all your
-  workspaces.
+- **Full-text search** in PostgreSQL with highlighted results, a collection filter, search across all your
+  workspaces and an option to include archived documents.
 - **Public sharing** of documents by link (`/s/...`), optionally with the nested documents, search engine indexing
   and the date of the last change ([details](#public-links)).
 - **Pinned documents**, as in Outline: admins pin documents at the top of the home page, who can edit a collection
@@ -513,7 +513,8 @@ the general settings or create other keys. An expired key is rejected.
 
 A key valid in several workspaces needs a single client configuration: the `list_workspaces` tool lists the key's
 workspaces, every tool accepts the optional `workspace` parameter (name or id; without it, the key's default
-workspace is used) and `search_documents` searches all of them with `all_workspaces: true`. In the REST API the
+workspace is used) and `search_documents` searches all of them with `all_workspaces: true`. Archived documents are
+left out of `search_documents` unless `include_archived: true` (`includeArchived` in `documents.search`). In the REST API the
 workspace is chosen with the `X-Workspace: <id>` header.
 
 ```bash

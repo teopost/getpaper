@@ -37,6 +37,7 @@ export default function Search() {
   const [query, setQuery] = useState(params.get('q') || '');
   const [collectionId, setCollectionId] = useState(params.get('collectionId') || '');
   const [allWorkspaces, setAllWorkspaces] = useState(params.get('all') === '1');
+  const [includeArchived, setIncludeArchived] = useState(params.get('archived') === '1');
   const multipleTeams = teams.length > 1;
   const [results, setResults] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -53,6 +54,7 @@ export default function Search() {
       if (q) next.q = q;
       if (allWorkspaces) next.all = '1';
       else if (collectionId) next.collectionId = collectionId;
+      if (includeArchived) next.archived = '1';
       setParams(next, { replace: true });
       if (!q) {
         setResults(null);
@@ -64,6 +66,7 @@ export default function Search() {
         // collections belong to the current workspace, so the filter only applies there
         collectionId: (!allWorkspaces && collectionId) || undefined,
         allWorkspaces,
+        includeArchived,
         limit: 50,
       })
         .then(setResults)
@@ -72,7 +75,7 @@ export default function Search() {
     }, 250);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, collectionId, allWorkspaces]);
+  }, [query, collectionId, allWorkspaces, includeArchived]);
 
   const searchHelp = t(
     'Search titles and content across all collections you have access to. Use quotes for exact phrases and {code} to exclude terms.'
@@ -108,6 +111,10 @@ export default function Search() {
             ))}
           </select>
         )}
+        <label className="search-scope">
+          <Switch checked={includeArchived} onChange={setIncludeArchived} />
+          {t('Include archived')}
+        </label>
       </div>
       {results && results.length === 0 && !loading && <Empty>{t('No documents found for your search filters.')}</Empty>}
       {results && results.length > 0 && (

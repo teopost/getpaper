@@ -20,6 +20,9 @@ Docker images are published as `ghcr.io/teopost/getpaper:<version>`.
   "Public" / "Organization" badge on its page.
 - Pages opened with a link to a collection, or to a document with its nested documents, have a search box above the
   tree: it searches only the documents of the link, with the matching text highlighted.
+- Search can include archived documents: the **Include archived** switch on the Search page, `include_archived` in
+  the MCP tool `search_documents` (archived results are marked `[archived]`) and `includeArchived` in
+  `documents.search`. Archived documents are still left out by default.
 
 ### Changed
 

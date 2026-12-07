@@ -130,7 +130,8 @@ Comandi più comuni (`make` senza argomenti mostra l'elenco):
 - **Modelli** con variabili e segnaposto, come in Outline: `{date}`, `{time}`, `{datetime}` e `{author}` vengono
   sostituiti quando si crea un documento dal modello; i segnaposto (`!!testo!!`, o il pulsante segnaposto nel menu
   di formattazione di un modello) sono evidenziati nel nuovo documento e si sostituiscono con un clic e scrivendo.
-- **Ricerca full-text** in PostgreSQL con evidenziazione dei risultati e filtro per collezione.
+- **Ricerca full-text** in PostgreSQL con evidenziazione dei risultati, filtro per collezione e opzione per includere
+  i documenti archiviati.
 - **Condivisione pubblica** dei documenti tramite link (`/s/...`), facoltativamente con i documenti annidati,
   l'indicizzazione nei motori di ricerca e la data dell'ultima modifica ([dettagli](#link-pubblici)).
 - **Documenti fissati**, come in Outline: gli amministratori fissano documenti in cima alla home, chi può modificare
@@ -500,7 +501,9 @@ Il permesso effettivo non supera mai quello dell'utente; con una chiave non si p
 
 Una chiave valida in più workspace richiede una sola configurazione nel client: lo strumento `list_workspaces` elenca i
 workspace della chiave, ogni strumento accetta il parametro facoltativo `workspace` (nome o id; senza, si usa il
-workspace predefinito della chiave) e `search_documents` cerca in tutti con `all_workspaces: true`. Nelle API REST il
+workspace predefinito della chiave) e `search_documents` cerca in tutti con `all_workspaces: true`. I documenti
+archiviati sono esclusi da `search_documents`, a meno di `include_archived: true` (`includeArchived` in
+`documents.search`). Nelle API REST il
 workspace si sceglie con l'intestazione `X-Workspace: <id>`.
 
 ```bash

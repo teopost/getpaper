@@ -131,6 +131,7 @@ export default {
     'I modelli aiutano il tuo team a creare documentazione coerente e accurata. Sono disponibili per tutti nel workspace quando si crea un nuovo documento.',
   'There are no templates just yet.': 'Non ci sono ancora modelli.',
   'Search all workspaces': 'Cerca in tutti i workspace',
+  'Include archived': 'Includi archiviati',
   // sign-in: single sign-on providers, link by email, passkeys
   'Continue with {provider}': 'Continua con {provider}',
   'Join with {provider}': 'Entra con {provider}',
